@@ -1,5 +1,9 @@
+import sharp from 'sharp';
 import type { createClient } from '@/lib/supabase/server';
 import { generateImage, resolveImageModel } from '@/lib/ai/engine';
+import type { ImageCallTrace } from '@/lib/ai/services/image';
+import { loadImageModelCatalog, type ResolvedImageModelChoice } from '@/lib/ai/image-models/catalog';
+import { DEFAULT_IMAGE_MODEL_ID, estimateImageCost, type ImagePricing } from '@/lib/ai/image-models/pricing';
 import { buildImagePrompt } from '@/lib/ai/prompt-engine/engine';
 import { compositeBanner } from '@/lib/pinterest/compositing';
 import { extractAccentColor } from '@/lib/pinterest/color-extraction';
@@ -42,10 +46,17 @@ import {
 } from '@/lib/pinterest/composer/content';
 import { composePinImage, composerImagePrompt, metadataForRender } from '@/lib/pinterest/composer/pipeline';
 import { buildListicleAiDesignPrompt, prepareAiDesignReference } from '@/lib/pinterest/composer/ai-design';
-import { COMPOSER_CANVAS } from '@/lib/pinterest/composer/render';
 import type { OptimizedImage } from '@/lib/media/optimize-image';
 import { loadArticlePhoto } from '@/lib/pinterest/composer/article-image';
 import { referenceImageHosts } from '@/lib/pinterest/article-vision';
+import {
+  PIN_TARGET_SIZE,
+  isPinTarget,
+  storedSizeProblem,
+  type PinImageDimensionsRecord,
+  type PinImageOutput,
+  type PixelSize,
+} from '@/lib/pinterest/pin-image-size';
 
 /**
  * TASK-099: the per-Pin image pipeline of POST /api/pinterest/generate-images,
@@ -78,6 +89,141 @@ export interface PinImageContext {
   generationId: string;
   niche: string | null;
   allowedBannerTemplates: BannerTemplate[];
+  /**
+   * TASK-105: the model choice the route validated and froze for the whole
+   * request. Absent → the default routing (pre-existing behavior).
+   */
+  imageModelChoice?: ResolvedImageModelChoice;
+}
+
+type ImageRequest = Omit<Parameters<typeof generateImage>[0], 'modelChoice' | 'trace'>;
+
+/**
+ * TASK-105: every image call of one Pin goes through here — the same frozen
+ * choice for each call, and a trace of what each call really used.
+ */
+interface PinImageCalls {
+  call: (request: ImageRequest) => Promise<Buffer>;
+  /** The catalog model id when a model was chosen, null for the default routing. */
+  chosenModel: string | null;
+  /** Size of each image the provider returned, in call order (null: unreadable). */
+  received: () => Array<PixelSize | null>;
+  /**
+   * One server log line when the Pin fails after paid calls succeeded: their
+   * number, received sizes and stated cost. Null when no call succeeded.
+   */
+  describePaidCalls: () => string | null;
+  /** `stored`: the output kind and the stored file's size, recorded with what was received. */
+  traceRecord: (fallbackModel: string, stored?: { output: PinImageOutput; size: PixelSize }) => PinImageTraceRecord;
+}
+
+/** pin_images columns of migration 055 (TASK-105). */
+export interface PinImageTraceRecord {
+  image_model: string;
+  image_provider: string | null;
+  image_model_choice: string;
+  image_generation_params: Record<string, unknown>;
+  image_cost_estimate_usd: number | null;
+  image_cost_usd: number | null;
+}
+
+function pricingFor(choice: ResolvedImageModelChoice | undefined, model: string): ImagePricing | null {
+  if (choice?.kind === 'catalog') return choice.entry.pricing;
+  try {
+    return loadImageModelCatalog().models.find((entry) => entry.providerModelId === model)?.pricing ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Oriented pixel size of an image buffer, or null when it cannot be read. */
+async function readPixelSize(buffer: Buffer): Promise<PixelSize | null> {
+  try {
+    const metadata = await sharp(buffer).metadata();
+    const width = metadata.autoOrient?.width ?? metadata.width;
+    const height = metadata.autoOrient?.height ?? metadata.height;
+    return width && height ? { width, height } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function pinImageCalls(choice: ResolvedImageModelChoice | undefined): PinImageCalls {
+  const trace: ImageCallTrace[] = [];
+  const received: Array<PixelSize | null> = [];
+  let calls = 0;
+  const choiceId = choice?.kind === 'catalog' ? choice.entry.id : DEFAULT_IMAGE_MODEL_ID;
+  return {
+    chosenModel: choice?.kind === 'catalog' ? choice.entry.providerModelId : null,
+    call: async (request) => {
+      calls += 1;
+      const buffer = await generateImage({ ...request, ...(choice?.kind === 'catalog' ? { modelChoice: choice } : {}), trace });
+      // The real size, read from the bytes: a tier ("1K") is not a pixel size.
+      received.push(await readPixelSize(buffer));
+      return buffer;
+    },
+    received: () => [...received],
+    describePaidCalls: () => {
+      if (received.length === 0) return null;
+      const sizes = received.map((size) => (size ? `${size.width}x${size.height}` : 'unreadable')).join(', ');
+      const costs = trace.map((entry) => entry.costUsd);
+      const cost =
+        costs.length === received.length && costs.every((value) => value !== null)
+          ? `provider cost $${costs.reduce<number>((total, value) => total + (value ?? 0), 0).toFixed(4)}`
+          : 'provider cost not stated';
+      return `${received.length} paid image call${received.length === 1 ? '' : 's'} succeeded (received ${sizes}; ${cost}); nothing stored, not retried automatically`;
+    },
+    traceRecord: (fallbackModel, stored) => {
+      // Every call traced → the facts; otherwise only what is certain.
+      const complete = trace.length === calls;
+      const estimates = complete
+        ? trace.map((entry) => {
+            const pricing = pricingFor(choice, entry.model);
+            return pricing ? estimateImageCost(pricing, { imageCalls: 1, referenceImages: entry.params.referenceImages }) : null;
+          })
+        : [];
+      const estimate =
+        complete && estimates.every((value) => value?.kind === 'fixed')
+          ? estimates.reduce((total, value) => total + (value?.kind === 'fixed' ? value.totalUsd : 0), 0)
+          : null;
+      const realCost = complete && trace.every((entry) => entry.costUsd !== null)
+        ? trace.reduce((total, entry) => total + (entry.costUsd ?? 0), 0)
+        : null;
+      return {
+        image_model: trace[0]?.model ?? fallbackModel,
+        image_provider: trace[0]?.provider ?? null,
+        image_model_choice: choiceId,
+        image_generation_params: {
+          ...(choice?.kind === 'catalog' ? { catalogVersion: choice.catalogVersion } : {}),
+          imageCalls: calls,
+          calls: complete ? trace.map(({ provider, model, params }) => ({ provider, model, params })) : null,
+          estimateKind: !complete
+            ? 'unknown'
+            : estimate !== null
+              ? 'fixed'
+              : estimates.some((value) => value?.kind === 'to_confirm')
+                ? 'to_confirm'
+                : estimates.some((value) => value?.kind === 'variable')
+                  ? 'variable'
+                  : 'unknown',
+          // Requested (calls[].params), received and stored sizes, kept apart.
+          ...(stored
+            ? {
+                dimensions: {
+                  target: PIN_TARGET_SIZE,
+                  output: stored.output,
+                  received: [...received],
+                  stored: { width: stored.size.width, height: stored.size.height },
+                  targetMet: isPinTarget(stored.size),
+                } satisfies PinImageDimensionsRecord,
+              }
+            : {}),
+        },
+        image_cost_estimate_usd: estimate === null ? null : Math.round(estimate * 10_000) / 10_000,
+        image_cost_usd: realCost === null ? null : Math.round(realCost * 1_000_000) / 1_000_000,
+      };
+    },
+  };
 }
 
 /** Batch ordering of the local headline decision (generate-images); a single Pin uses `singlePinSlot()`. */
@@ -109,6 +255,7 @@ export async function generatePinImage(
   const project = { niche: context.niche };
   const { index, previousSelection, releaseSelection, selectionHistory, qualityHistory } = slot;
   const { pinUpdate } = options;
+  const images = pinImageCalls(context.imageModelChoice);
   try {
     const { data: existingVersions } = await supabase
       .from('pin_images')
@@ -132,6 +279,7 @@ export async function generatePinImage(
         nextVersion,
         niche: project?.niche ?? null,
         pinUpdate,
+        images,
       });
     }
     const generationMode = generationModeForVisualFormat(pin.visual_format);
@@ -141,10 +289,14 @@ export async function generatePinImage(
     if (generationMode === 'ai-integrated' && !integratedMetadata) {
       throw new Error('AI Integrated pin is missing its validated rendering contract');
     }
-    const { model: imageModel } = resolveImageModel(pin.visual_format);
+    // The default routing's model; replaced by the traced model when known (TASK-105).
+    const imageModel =
+      context.imageModelChoice?.kind === 'catalog'
+        ? context.imageModelChoice.entry.providerModelId
+        : resolveImageModel(pin.visual_format).model;
     // Article-grounded Pins carry their section's visual brief; any
     // other Pin gets its prompt back unchanged.
-    const rawImageBuffer = await generateImage({
+    const rawImageBuffer = await images.call({
       prompt: appendArticleVisualBrief(
         integratedMetadata
           ? buildAiIntegratedImagePrompt(pin, integratedMetadata, nextVersion)
@@ -241,6 +393,9 @@ export async function generatePinImage(
     // TASK-050: one stored variant per Pin — the pinterest-pin profile
     // (1000x1500 JPEG). Fails the Pin rather than storing the raw PNG.
     const optimized = await optimizeImage(imageBuffer, 'pinterest-pin');
+    // TASK-105: the common size policy — min(received, 1000×1500) per side, never enlarged.
+    const sizeProblem = storedSizeProblem('model-image', images.received()[0] ?? null, optimized);
+    if (sizeProblem) throw new Error(`Pin image size check failed: ${sizeProblem}`);
     console.log(`[pinterest images] pin ${pin.id} ${describeOptimization(optimized)}`);
 
     const filePath = getPinImageObjectKey(mediaStorage.provider, {
@@ -290,7 +445,7 @@ export async function generatePinImage(
       url: stored.publicUrl,
       is_active: true,
       version: nextVersion,
-      image_model: imageModel,
+      ...images.traceRecord(imageModel, { output: 'model-image', size: optimized }),
     });
 
     const { error: pinError } = await supabase
@@ -324,6 +479,9 @@ export async function generatePinImage(
 
     return pin.id;
   } catch (error) {
+    // A paid result lost to a later step is said once in the log; the Pin is never regenerated here.
+    const paid = images.describePaidCalls();
+    if (paid) console.warn(`[pinterest images] pin ${pin.id} failed: ${paid}`);
     await previousSelection;
     releaseSelection();
     throw error;
@@ -363,12 +521,13 @@ async function generateComposedPin(params: {
   nextVersion: number;
   niche: string | null;
   pinUpdate?: PinImageOptions['pinUpdate'];
+  images: PinImageCalls;
 }): Promise<string> {
-  const { supabase, pin, composer, nextVersion } = params;
+  const { supabase, pin, composer, nextVersion, images } = params;
   // TASK-088: a numbered Pin in "AI-generated design" is drawn whole by the image model.
   if (isListicleV2(composer) && listicleTextTreatment(composer) === 'ai-design') {
-    const designed = await generateListicleAiDesign({ supabase, pin, composer, userId: params.userId, niche: params.niche });
-    return storeComposedPin({ ...params, ...designed });
+    const designed = await generateListicleAiDesign({ supabase, pin, composer, userId: params.userId, niche: params.niche, images });
+    return storeComposedPin({ ...params, ...designed, output: 'model-image' });
   }
   // TASK-083: a numbered Pin is composed on the article's own photo, read
   // (GET only) from the connected site or OmniFlow storage — no image model
@@ -383,8 +542,8 @@ async function generateComposedPin(params: {
     photo = loaded.photo;
     renderWarnings = loaded.warnings;
   } else {
-    imageModel = resolveImageModel('photo-only').model;
-    photo = await generateImage({
+    imageModel = images.chosenModel ?? resolveImageModel('photo-only').model;
+    photo = await images.call({
       prompt: composerImagePrompt(appendArticleVisualBrief(buildImagePrompt(pin, nextVersion), pin.image_analysis), composer),
       size: IMAGE_CONFIG.size,
       visualFormat: 'photo-only',
@@ -396,7 +555,7 @@ async function generateComposedPin(params: {
   if (isStepByStepV2(composer)) {
     for (const [index, panel] of composer.panels.entries()) {
       try {
-        stepPhotos.push(await generateImage({ prompt: panel.imagePrompt, size: IMAGE_CONFIG.size, visualFormat: 'photo-only' }));
+        stepPhotos.push(await images.call({ prompt: panel.imagePrompt, size: IMAGE_CONFIG.size, visualFormat: 'photo-only' }));
       } catch (error) {
         throw new Error(`Step-by-step panel ${index + 1} image failed: ${error instanceof Error ? error.message : 'unknown error'}`);
       }
@@ -411,14 +570,15 @@ async function generateComposedPin(params: {
     ...(listicle ? { cropVariant: listicle.source.crop + nextVersion - 1 } : {}),
   });
   console.log(`[pinterest images] pin ${pin.id} composer ${metadata.templateType} ${describeOptimization(optimized)}`);
-  return storeComposedPin({ ...params, optimized, metadata, imageModel, renderWarnings });
+  return storeComposedPin({ ...params, optimized, metadata, imageModel, renderWarnings, output: listicle ? 'article-photo' : 'omniflow-layout' });
 }
 
 /**
  * TASK-088 — "AI-generated design" of a numbered Pin: the article photo (read
  * like the overlay path) goes to AI_IMAGE_MODEL_TEXT as a reference, one call,
  * no retry, no fallback. The model's image is stored as is (metadata
- * stripped, 1000×1500): no OmniFlow text is added. Any failure throws a
+ * stripped; 1000×1500, or its own smaller 2:3 size under the common size
+ * policy — never enlarged): no OmniFlow text is added. Any failure throws a
  * PinImageError before anything is stored.
  */
 async function generateListicleAiDesign(params: {
@@ -427,8 +587,9 @@ async function generateListicleAiDesign(params: {
   composer: ComposerMetadata;
   userId: string;
   niche: string | null;
+  images: PinImageCalls;
 }): Promise<{ optimized: OptimizedImage; metadata: ComposerMetadata; imageModel: string; renderWarnings: string[] }> {
-  const { pin } = params;
+  const { pin, images } = params;
   const metadata = metadataForRender(params.composer, Boolean(pin.link_url));
   if (!isListicleV2(metadata)) throw new PinImageError(pin.id, 'This Pin cannot use an AI-generated design');
   const fail = (reason: string) =>
@@ -438,7 +599,7 @@ async function generateListicleAiDesign(params: {
   let imageModel: string;
   let loaded: Awaited<ReturnType<typeof loadArticlePhoto>>;
   try {
-    imageModel = resolveImageModel('ai-integrated').model;
+    imageModel = images.chosenModel ?? resolveImageModel('ai-integrated').model;
     loaded = await loadArticlePhoto(metadata.source, await articleImageHosts(params.supabase, params.userId));
   } catch (error) {
     throw fail(reason(error));
@@ -447,7 +608,7 @@ async function generateListicleAiDesign(params: {
   let optimized: OptimizedImage;
   try {
     const reference = await prepareAiDesignReference(loaded.photo);
-    const raw = await generateImage({
+    const raw = await images.call({
       prompt: buildListicleAiDesignPrompt({ metadata, niche: params.niche }),
       size: IMAGE_CONFIG.size,
       visualFormat: 'ai-integrated',
@@ -455,9 +616,9 @@ async function generateListicleAiDesign(params: {
     });
     const sanitized = await sanitizeFinalPinterestImage(raw);
     optimized = await optimizeImage(sanitized.buffer, 'pinterest-pin');
-    if (optimized.width !== COMPOSER_CANVAS.width || optimized.height !== COMPOSER_CANVAS.height) {
-      throw new Error(`the image is ${optimized.width}x${optimized.height}, expected 1000x1500`);
-    }
+    // TASK-105: same size policy as every model image (a smaller 2:3 image is kept, not refused).
+    const sizeProblem = storedSizeProblem('model-image', images.received()[0] ?? null, optimized);
+    if (sizeProblem) throw new Error(sizeProblem);
   } catch (error) {
     // The reason only — never the prompt, the photo URL or the image data.
     console.warn(`[pinterest images] pin ${pin.id} ai-design failed after ${Date.now() - started} ms: ${reason(error)}`);
@@ -490,8 +651,11 @@ async function storeComposedPin(params: {
   imageModel: string;
   renderWarnings: string[];
   pinUpdate?: PinImageOptions['pinUpdate'];
+  images: PinImageCalls;
+  /** Where the stored pixels come from (size record). */
+  output: PinImageOutput;
 }): Promise<string> {
-  const { supabase, mediaStorage, pin, nextVersion, optimized, metadata, imageModel, renderWarnings, pinUpdate } = params;
+  const { supabase, mediaStorage, pin, nextVersion, optimized, metadata, imageModel, renderWarnings, pinUpdate, images, output } = params;
 
   const composedPath = getPinImageObjectKey(mediaStorage.provider, {
     userId: params.userId,
@@ -516,7 +680,7 @@ async function storeComposedPin(params: {
       url: storedComposed.publicUrl,
       is_active: false,
       version: nextVersion,
-      image_model: imageModel,
+      ...images.traceRecord(imageModel, { output, size: optimized }),
     })
     .select('id')
     .single();

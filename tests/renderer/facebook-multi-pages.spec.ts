@@ -393,7 +393,9 @@ test.describe('Several Pages per project (migration 053)', () => {
     const changed = execSync('git status --porcelain -- supabase/migrations', { cwd: ROOT, encoding: 'utf8' })
       .split('\n')
       .filter(Boolean);
-    expect(changed.every((line) => /053_add_facebook_multiple_pages\.sql|054_grant_service_role_social_publications\.sql/.test(line))).toBe(true);
+    // TASK-105: later tasks may add new (untracked) migrations numbered after 054; existing ones are never modified.
+    const isLaterNewMigration = (line: string) => /^\?\? supabase\/migrations\/(0(5[5-9]|[6-9]\d)|[1-9]\d\d)_[a-z0-9_]+\.sql$/.test(line);
+    expect(changed.every((line) => /053_add_facebook_multiple_pages\.sql|054_grant_service_role_social_publications\.sql/.test(line) || isLaterNewMigration(line))).toBe(true);
     // 046 itself is never edited: its old key stays documented there.
     expect(read('supabase/migrations/046_add_social_connections_and_publications.sql')).toContain('UNIQUE (project_id, platform)');
   });

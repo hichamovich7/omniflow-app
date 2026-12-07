@@ -43,6 +43,8 @@ export interface Generation {
   status: GenerationStatus;
   image_status: ImageStatus;
   error_message: string | null;
+  /** TASK-105 (migration 055): image model choice of the last image request — "default" or a catalog id. Null before. */
+  image_model_choice?: string | null;
   /** Source WordPress article (migration 040, TASK-044 phase 2). Absent before the migration is applied. */
   source_wordpress_generation_id?: string | null;
   created_at: string;
@@ -183,6 +185,12 @@ export interface PinImage {
   is_active: boolean;
   version: number;
   image_model: string | null;
+  /** TASK-105 (migration 055) — null on images created before: never inferred afterwards. */
+  image_provider?: string | null;
+  image_model_choice?: string | null;
+  image_generation_params?: Record<string, unknown> | null;
+  image_cost_estimate_usd?: number | null;
+  image_cost_usd?: number | null;
   created_at: string;
 }
 

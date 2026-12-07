@@ -236,8 +236,12 @@ interface ImageGenerationOptions {
   model: string;
   prompt: string;
   size: string;
-  quality?: 'low' | 'medium' | 'high';
+  quality?: 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   aspectRatio?: '2:3';
+  /** TASK-105: resolution tier of a catalog model (e.g. "1K"). Absent → not sent. */
+  resolution?: string;
+  /** TASK-105: receives the provider's real charge (`usage.cost`, USD) when the response states it, else null. */
+  onCost?: (costUsd: number | null) => void;
   /**
    * TASK-088: reference images as data URLs built by the server from bytes it
    * read itself (never a storage URL). Absent → the request body is unchanged.
@@ -252,6 +256,13 @@ interface OpenRouterImageResponseData {
 
 interface OpenRouterImageResponse {
   data: OpenRouterImageResponseData[];
+  usage?: { cost?: unknown };
+}
+
+/** The real charge stated by OpenRouter, or null — never estimated here. */
+function readUsageCost(json: OpenRouterImageResponse): number | null {
+  const cost = json.usage?.cost;
+  return typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : null;
 }
 
 export async function generateImage({
@@ -260,6 +271,8 @@ export async function generateImage({
   size,
   quality,
   aspectRatio,
+  resolution,
+  onCost,
   inputReferences,
 }: ImageGenerationOptions): Promise<Buffer> {
   const apiKey = process.env.OPENROUTER_IMAGE_API_KEY;
@@ -281,6 +294,7 @@ export async function generateImage({
         model,
         prompt,
         ...(aspectRatio ? { aspect_ratio: aspectRatio } : { size }),
+        ...(resolution ? { resolution } : {}),
         ...(quality ? { quality } : {}),
         ...(inputReferences && inputReferences.length > 0
           ? { input_references: inputReferences.map((url) => ({ type: 'image_url', image_url: { url } })) }
@@ -306,6 +320,7 @@ export async function generateImage({
 
     const json = (await res.json()) as OpenRouterImageResponse;
     const imageData = json.data?.[0];
+    onCost?.(readUsageCost(json));
 
     if (imageData?.b64_json) {
       return Buffer.from(imageData.b64_json, 'base64');

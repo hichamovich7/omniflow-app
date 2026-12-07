@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { Sparkles, RefreshCw, Layers, FileText, LayoutTemplate, SlidersHorizontal } from 'lucide-react';
@@ -29,8 +29,12 @@ import { BANNER_TEMPLATES, type BannerTemplate } from '@/lib/validations/pintere
 import { PINTEREST_ANGLES, type PinterestAngle } from '@/types/pinterest';
 import type { Pin } from '@/types/database';
 import type { WordPressUsageArticle } from '@/lib/queries/wordpress-usage';
-import { describeImageFailures, readPinVisualArchetype } from '@/lib/social/pin-display';
+import { describeImageFailures, paidImageCalls, paidImagesConfirmation, readPinVisualArchetype } from '@/lib/social/pin-display';
 import { PinVisualFormatBadge } from './pin-visual-format';
+import { DEFAULT_IMAGE_MODEL_ID, DEFAULT_ONLY_IMAGE_MODELS, type PublicImageModel } from '@/lib/ai/image-models/pricing';
+import { imageCallCount, pinModelRequirement } from '@/lib/pinterest/image-model-requirements';
+import { ImageModelSelect, modelDisabledReason } from './image-model-select';
+import { ImageGenerationConfirmDialog } from './image-generation-confirm-dialog';
 
 interface PinTableProps {
   pins: Pin[];
@@ -39,6 +43,8 @@ interface PinTableProps {
   pinsWordPressUsage: Record<string, WordPressUsageArticle[]>;
   activeImageModels: Record<string, string | null>;
   boardNames: Record<string, string | null>;
+  /** TASK-105: public image model catalog for "Regenerate image" (default routing only when absent). */
+  imageModels?: PublicImageModel[];
 }
 
 function usageTooltip(articles: WordPressUsageArticle[]): string {
@@ -55,10 +61,14 @@ function formatDate(dateString: string): string {
   );
 }
 
-export function PinTable({ pins, generationId, imageVersionCounts, pinsWordPressUsage, activeImageModels, boardNames }: PinTableProps) {
+export function PinTable({ pins, generationId, imageVersionCounts, pinsWordPressUsage, activeImageModels, boardNames, imageModels = DEFAULT_ONLY_IMAGE_MODELS }: PinTableProps) {
   const { isSelected, toggle } = useSelection();
   const router = useRouter();
   const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
+  // TASK-105: "Regenerate image" asks for the model and confirms first.
+  const [regeneratePin, setRegeneratePin] = useState<Pin | null>(null);
+  const [regenerateModelId, setRegenerateModelId] = useState(DEFAULT_IMAGE_MODEL_ID);
+  const regenerating = useRef(false);
   const [versionsPin, setVersionsPin] = useState<{ id: string; title: string } | null>(null);
   const [recomposePin, setRecomposePin] = useState<Pin | null>(null);
   const [detailPin, setDetailPin] = useState<Pin | null>(null);
@@ -73,13 +83,24 @@ export function PinTable({ pins, generationId, imageVersionCounts, pinsWordPress
     [pins, filters]
   );
 
-  async function handleRegenerate(pinId: string) {
+  function openRegenerate(pin: Pin) {
+    if (paidImageCalls([pin]) === 0) {
+      // No paid call (numbered Pin on the article photo): nothing to choose or confirm.
+      void handleRegenerate(pin.id, DEFAULT_IMAGE_MODEL_ID);
+      return;
+    }
+    setRegeneratePin(pin);
+  }
+
+  async function handleRegenerate(pinId: string, imageModel: string) {
+    if (regenerating.current) return;
+    regenerating.current = true;
     setRegeneratingId(pinId);
     try {
       const res = await fetch('/api/pinterest/generate-images', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ generationId, pinIds: [pinId] }),
+        body: JSON.stringify({ generationId, pinIds: [pinId], imageModel }),
       });
       const json = await res.json();
       const failure = res.ok && !json.error ? describeImageFailures(json.data) : null;
@@ -96,9 +117,14 @@ export function PinTable({ pins, generationId, imageVersionCounts, pinsWordPress
     } catch {
       toast.error('Regeneration failed');
     } finally {
+      regenerating.current = false;
       setRegeneratingId(null);
+      setRegeneratePin(null);
     }
   }
+
+  const regenerateModel = imageModels.find((model) => model.id === regenerateModelId);
+  const regenerateRequirements = regeneratePin ? [pinModelRequirement(regeneratePin)] : [];
 
   return (
     <>
@@ -270,7 +296,7 @@ export function PinTable({ pins, generationId, imageVersionCounts, pinsWordPress
                         loading={isRegenerating}
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleRegenerate(pin.id);
+                          openRegenerate(pin);
                         }}
                         disabled={isRegenerating}
                         aria-label={`Regenerate image for: ${pin.title}`}
@@ -428,6 +454,34 @@ export function PinTable({ pins, generationId, imageVersionCounts, pinsWordPress
           imageModel={activeImageModels[detailPin.id]}
         />
       )}
+
+      <ImageGenerationConfirmDialog
+        open={regeneratePin !== null}
+        onOpenChange={(open) => !open && setRegeneratePin(null)}
+        title="Regenerate this image?"
+        description={paidImagesConfirmation(regeneratePin ? paidImageCalls([regeneratePin]) : 0)}
+        model={regenerateModel}
+        count={regeneratePin ? imageCallCount([regeneratePin]) : { imageCalls: 0, referenceImages: 0 }}
+        requirements={regenerateRequirements}
+        blockedReason={regenerateModel ? modelDisabledReason(regenerateModel, regenerateRequirements) : 'Choose an image model'}
+        confirming={regeneratingId !== null}
+        onConfirm={() => regeneratePin && handleRegenerate(regeneratePin.id, regenerateModelId)}
+      >
+        <div className="space-y-1">
+          <label htmlFor="regenerate-image-model" className="block text-xs font-medium text-muted-foreground">
+            Image model
+          </label>
+          <ImageModelSelect
+            id="regenerate-image-model"
+            models={imageModels}
+            value={regenerateModelId}
+            onValueChange={setRegenerateModelId}
+            requirements={regenerateRequirements}
+            disabled={regeneratingId !== null}
+            className="sm:w-full sm:max-w-none"
+          />
+        </div>
+      </ImageGenerationConfirmDialog>
     </>
   );
 }

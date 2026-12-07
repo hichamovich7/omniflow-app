@@ -1,0 +1,329 @@
+{
+  "schemaVersion": 1,
+  "catalogVersion": "2026-12-07.2",
+  "models": [
+    {
+      "id": "gpt-image-2.6-flare",
+      "displayName": "GPT Image 2.6 Flare",
+      "provider": "openrouter",
+      "providerLabel": "OpenAI via OpenRouter",
+      "providerModelId": "openai/gpt-image-2.6-flare",
+      "enabled": true,
+      "apiKeyEnv": "OPENROUTER_IMAGE_API_KEY",
+      "capabilities": {
+        "aspectRatios": ["2:3"],
+        "maxReferenceImages": 16,
+        "compatibleFormats": ["photo", "photo-only", "text-overlay", "ai-integrated"]
+      },
+      "allowedParameters": {
+        "resolution": [],
+        "quality": ["auto", "low", "medium", "high", "xhigh", "max"]
+      },
+      "request": {
+        "dimension": "size",
+        "resolution": null,
+        "quality": null,
+        "textFormatQuality": "high"
+      },
+      "pricing": {
+        "type": "token",
+        "currency": "USD",
+        "tokenRatesUsdPerMillion": { "textInput": 5, "imageInput": 8, "imageOutput": 30 },
+        "verifiedAt": "2026-12-07",
+        "source": "https://openrouter.ai/api/v1/images/models/openai/gpt-image-2.6-flare-20261104/endpoints"
+      }
+    },
+    {
+      "id": "gpt-image-2.6-sunburst",
+      "displayName": "GPT Image 2.6 Sunburst",
+      "provider": "openrouter",
+      "providerLabel": "OpenAI via OpenRouter",
+      "providerModelId": "openai/gpt-image-2.6-sunburst",
+      "enabled": true,
+      "apiKeyEnv": "OPENROUTER_IMAGE_API_KEY",
+      "capabilities": {
+        "aspectRatios": ["2:3"],
+        "maxReferenceImages": 16,
+        "compatibleFormats": ["photo", "photo-only", "text-overlay", "ai-integrated"]
+      },
+      "allowedParameters": {
+        "resolution": [],
+        "quality": ["auto", "low", "medium", "high", "xhigh", "max"]
+      },
+      "request": {
+        "dimension": "size",
+        "resolution": null,
+        "quality": null,
+        "textFormatQuality": "high"
+      },
+      "pricing": {
+        "type": "token",
+        "currency": "USD",
+        "tokenRatesUsdPerMillion": { "textInput": 5, "imageInput": 8, "imageOutput": 30 },
+        "verifiedAt": "2026-12-07",
+        "source": "https://openrouter.ai/api/v1/images/models/openai/gpt-image-2.6-sunburst-20261104/endpoints"
+      }
+    },
+    {
+      "id": "nano-banana-2.1",
+      "displayName": "Nano Banana 2.1",
+      "provider": "openrouter",
+      "providerLabel": "Google via OpenRouter",
+      "providerModelId": "google/gemini-nano-banana-2.1",
+      "enabled": true,
+      "apiKeyEnv": "OPENROUTER_IMAGE_API_KEY",
+      "capabilities": {
+        "aspectRatios": ["2:3"],
+        "maxReferenceImages": 14,
+        "compatibleFormats": ["photo", "photo-only", "text-overlay", "ai-integrated"]
+      },
+      "allowedParameters": {
+        "resolution": ["1K", "2K", "4K"],
+        "quality": []
+      },
+      "request": {
+        "dimension": "aspect_ratio",
+        "resolution": "1K",
+        "quality": null,
+        "textFormatQuality": null
+      },
+      "pricing": {
+        "type": "token",
+        "currency": "USD",
+        "tokenRatesUsdPerMillion": { "imageOutput": 30 },
+        "verifiedAt": "2026-12-07",
+        "source": "https://openrouter.ai/api/v1/images/models/google/gemini-nano-banana-2.1/endpoints"
+      }
+    },
+    {
+      "id": "flux-3-image",
+      "displayName": "FLUX 3 Image",
+      "provider": "openrouter",
+      "providerLabel": "Black Forest Labs via OpenRouter",
+      "providerModelId": "black-forest-labs/flux-3-image",
+      "enabled": true,
+      "apiKeyEnv": "OPENROUTER_IMAGE_API_KEY",
+      "capabilities": {
+        "aspectRatios": ["2:3"],
+        "maxReferenceImages": 10,
+        "compatibleFormats": ["photo", "photo-only", "text-overlay", "ai-integrated"]
+      },
+      "allowedParameters": {
+        "resolution": ["768", "1K", "1.5K", "2K", "4K"],
+        "quality": []
+      },
+      "request": {
+        "dimension": "aspect_ratio",
+        "resolution": "1K",
+        "quality": null,
+        "textFormatQuality": null
+      },
+      "pricing": {
+        "type": "per_image",
+        "currency": "USD",
+        "perImageUsd": 0.048,
+        "perReferenceImageUsd": 0,
+        "verifiedAt": "2026-12-07",
+        "source": "https://openrouter.ai/api/v1/images/models/black-forest-labs/flux-3-image/endpoints"
+      },
+      "observedOutput": {
+        "width": 832,
+        "height": 1248,
+        "resolution": "1K",
+        "observedAt": "2026-12-07",
+        "calls": 2,
+        "source": "Founder test calls of 2026-12-07 (server log): AI-generated design and photo Pin, both 832x1248"
+      }
+    },
+    {
+      "id": "seedream-5.5",
+      "displayName": "Seedream 5.5",
+      "provider": "openrouter",
+      "providerLabel": "ByteDance Seed via OpenRouter",
+      "providerModelId": "bytedance-seed/seedream-5-5",
+      "enabled": true,
+      "apiKeyEnv": "OPENROUTER_IMAGE_API_KEY",
+      "capabilities": {
+        "aspectRatios": ["2:3"],
+        "maxReferenceImages": 10,
+        "compatibleFormats": ["photo", "photo-only", "text-overlay", "ai-integrated"]
+      },
+      "allowedParameters": {
+        "resolution": ["1K", "1.5K", "2K"],
+        "quality": []
+      },
+      "request": {
+        "dimension": "aspect_ratio",
+        "resolution": "1K",
+        "quality": null,
+        "textFormatQuality": null
+      },
+      "pricing": {
+        "type": "to_confirm",
+        "currency": "USD",
+        "note": "OpenRouter lists $0.02/image (+ $0.008/reference) and a high_resolution variant at $0.035/image; which tier a 1K request is billed at is not stated. Confirm with one real call (usage.cost) before switching to per_image.",
+        "verifiedAt": "2026-12-07",
+        "source": "https://openrouter.ai/api/v1/images/models/bytedance-seed/seedream-5-5/endpoints"
+      }
+    },
+    {
+      "id": "flux-3.1-image",
+      "displayName": "FLUX 3.1 Image",
+      "provider": "openrouter",
+      "providerLabel": "Black Forest Labs via OpenRouter",
+      "providerModelId": "black-forest-labs/flux-3-1-image",
+      "enabled": true,
+      "apiKeyEnv": "OPENROUTER_IMAGE_API_KEY",
+      "capabilities": {
+        "aspectRatios": ["2:3"],
+        "maxReferenceImages": 10,
+        "compatibleFormats": ["photo", "photo-only", "text-overlay", "ai-integrated"]
+      },
+      "allowedParameters": {
+        "resolution": ["1K", "1.5K", "2K", "2.5K", "3.5K", "4K"],
+        "quality": ["low", "high"]
+      },
+      "request": {
+        "dimension": "aspect_ratio",
+        "resolution": "1K",
+        "quality": "high",
+        "textFormatQuality": "high"
+      },
+      "pricing": {
+        "type": "per_image",
+        "currency": "USD",
+        "perImageUsd": 0.015,
+        "perReferenceImageUsd": 0,
+        "verifiedAt": "2026-12-07",
+        "source": "https://openrouter.ai/api/v1/images/models/black-forest-labs/flux-3-1-image/endpoints"
+      }
+    },
+    {
+      "id": "recraft-v2",
+      "displayName": "Recraft V2",
+      "provider": "openrouter",
+      "providerLabel": "Recraft via OpenRouter",
+      "providerModelId": "recraft/recraft-v2",
+      "enabled": true,
+      "apiKeyEnv": "OPENROUTER_IMAGE_API_KEY",
+      "capabilities": {
+        "aspectRatios": ["2:3"],
+        "maxReferenceImages": 0,
+        "compatibleFormats": ["photo", "photo-only", "text-overlay", "ai-integrated"]
+      },
+      "allowedParameters": {
+        "resolution": [],
+        "quality": []
+      },
+      "request": {
+        "dimension": "aspect_ratio",
+        "resolution": null,
+        "quality": null,
+        "textFormatQuality": null
+      },
+      "pricing": {
+        "type": "per_image",
+        "currency": "USD",
+        "perImageUsd": 0.022,
+        "perReferenceImageUsd": 0,
+        "verifiedAt": "2026-12-07",
+        "source": "https://openrouter.ai/api/v1/images/models/recraft/recraft-v2/endpoints"
+      }
+    },
+    {
+      "id": "mai-image-2.7-flash",
+      "displayName": "MAI-Image-2.7 Flash",
+      "provider": "openrouter",
+      "providerLabel": "Microsoft AI (Azure) via OpenRouter",
+      "providerModelId": "microsoft/mai-image-2.7-flash",
+      "enabled": true,
+      "apiKeyEnv": "OPENROUTER_IMAGE_API_KEY",
+      "capabilities": {
+        "aspectRatios": ["2:3"],
+        "maxReferenceImages": 5,
+        "compatibleFormats": ["photo", "photo-only", "text-overlay", "ai-integrated"]
+      },
+      "allowedParameters": {
+        "resolution": [],
+        "quality": []
+      },
+      "request": {
+        "dimension": "aspect_ratio",
+        "resolution": null,
+        "quality": null,
+        "textFormatQuality": null
+      },
+      "pricing": {
+        "type": "token",
+        "currency": "USD",
+        "tokenRatesUsdPerMillion": { "textInput": 1.75, "imageInput": 2.5, "imageOutput": 10 },
+        "verifiedAt": "2026-12-07",
+        "source": "https://openrouter.ai/api/v1/images/models/microsoft/mai-image-2.7-flash/endpoints"
+      }
+    },
+    {
+      "id": "qwen-image-2.1-turbo",
+      "displayName": "Qwen Image 2.1 Turbo",
+      "provider": "openrouter",
+      "providerLabel": "Alibaba Cloud via OpenRouter",
+      "providerModelId": "qwen/qwen-image-2.1-turbo",
+      "enabled": true,
+      "apiKeyEnv": "OPENROUTER_IMAGE_API_KEY",
+      "capabilities": {
+        "aspectRatios": ["2:3"],
+        "maxReferenceImages": 10,
+        "compatibleFormats": ["photo", "photo-only", "text-overlay", "ai-integrated"]
+      },
+      "allowedParameters": {
+        "resolution": ["1K", "2K"],
+        "quality": []
+      },
+      "request": {
+        "dimension": "aspect_ratio",
+        "resolution": "1K",
+        "quality": null,
+        "textFormatQuality": null
+      },
+      "pricing": {
+        "type": "per_image",
+        "currency": "USD",
+        "perImageUsd": 0.0184,
+        "perReferenceImageUsd": 0,
+        "verifiedAt": "2026-12-07",
+        "source": "https://openrouter.ai/api/v1/images/models/qwen/qwen-image-2.1-turbo/endpoints"
+      }
+    },
+    {
+      "id": "qwen-image-2.1-pro",
+      "displayName": "Qwen Image 2.1 Pro",
+      "provider": "openrouter",
+      "providerLabel": "Alibaba Cloud via OpenRouter",
+      "providerModelId": "qwen/qwen-image-2.1-pro",
+      "enabled": true,
+      "apiKeyEnv": "OPENROUTER_IMAGE_API_KEY",
+      "capabilities": {
+        "aspectRatios": ["2:3"],
+        "maxReferenceImages": 10,
+        "compatibleFormats": ["photo", "photo-only", "text-overlay", "ai-integrated"]
+      },
+      "allowedParameters": {
+        "resolution": ["1K", "2K"],
+        "quality": []
+      },
+      "request": {
+        "dimension": "aspect_ratio",
+        "resolution": "1K",
+        "quality": null,
+        "textFormatQuality": null
+      },
+      "pricing": {
+        "type": "per_image",
+        "currency": "USD",
+        "perImageUsd": 0.046,
+        "perReferenceImageUsd": 0,
+        "verifiedAt": "2026-12-07",
+        "source": "https://openrouter.ai/api/v1/images/models/qwen/qwen-image-2.1-pro/endpoints"
+      }
+    }
+  ]
+}

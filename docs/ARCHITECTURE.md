@@ -281,6 +281,27 @@ El prompt de texto que produce el Pinterest Package (system/user prompt del rol 
 
 ---
 
+## Image model catalog (TASK-105)
+
+Pinterest image requests may name a model from `config/image-models.json` (versioned, validated by `lib/ai/image-models/catalog.ts`; pure pricing / public shape in `lib/ai/image-models/pricing.ts`). The role routing of Rule #11 stays the default (`"default"` = `resolveImageModel()` per format). Flow:
+
+```txt
+Page (Server Component) → getPublicImageModels() → browser (public fields only)
+UI selector → POST /api/pinterest/generate-images { imageModel: id }
+→ resolveImageModelChoice(id)   (catalog, enabled, key present — before quota)
+→ generatePinImage(context.imageModelChoice)   (one frozen object per request)
+→ generateImage({ modelChoice, trace })   (lib/ai — provider adapter by entry.provider)
+→ pin_images: model, provider, params, estimate, real cost (migration 055)
+```
+
+**Add a model of a supported provider (configuration only).** Add an entry to `config/image-models.json`: `id` (lowercase, unique, not `default`), `displayName`, `provider` (`openrouter` or `openai`), `providerLabel`, `providerModelId` (exact id on the provider), `enabled`, `apiKeyEnv` (the **name** of the variable — allowed: `OPENROUTER_IMAGE_API_KEY` for openrouter, `OPENAI_API_KEY` for openai), `capabilities` (`aspectRatios` must include `2:3`, `maxReferenceImages`, `compatibleFormats`), `allowedParameters` (resolutions / qualities the provider documents), `request` (`dimension` `size` or `aspect_ratio`, `resolution`, `quality`, `textFormatQuality` — each within `allowedParameters`), `pricing` (`per_image` with `perImageUsd` / `perReferenceImageUsd`, `token` with `tokenRatesUsdPerMillion`, `to_confirm` with a `note` when the provider publishes several tiers and none is confirmed for this request (shown "Variable / to be confirmed", never a figure), or `unknown`; always `verifiedAt` + https `source`). Bump `catalogVersion`. Run `npx playwright test tests/renderer/image-model-choice.spec.ts --project=renderer` (the shipped catalog must parse) and update the model list in that spec. No code change when the provider's API contract is the one the adapter already speaks (OpenRouter `POST /api/v1/images` with `aspect_ratio` / `resolution` / `quality` / `input_references`).
+
+**Verify a price.** Read the official endpoint record (OpenRouter: `GET https://openrouter.ai/api/v1/images/models/{author}/{slug}/endpoints`, public, free — the `pricing` array: `unit` `image` → `per_image` with the variant matching `request.resolution`; `unit` `token` → `token`; several variants and none stated for `request.resolution` → `to_confirm` (Seedream 5.5, 2026-12-07); anything unclear → `unknown`). An observed `usage.cost` is evidence, not a source: switch `to_confirm` → `per_image` only when an official record states the tier. Never copy a price from a third-party page; never mark a token price as per image. Write the date in `verifiedAt` and the URL in `source`.
+
+**A new provider** (FAL, Replicate, direct Google…) is not configuration: it needs an adapter in `lib/ai/providers/`, a branch in `generateImage()` (`lib/ai/services/image.ts`), an entry in `SUPPORTED_PROVIDERS` (catalog.ts: allowed key variable + model id format), tests, and the founder's choice first.
+
+**Guarantees.** The catalog has no URL or key field (strict schema); the browser never receives `apiKeyEnv` or a key; the server never accepts a key, URL or price from the client; no fallback to another model or provider; one call per image, never retried after an uncertain result; Facebook and WordPress images keep calling `generateImage()` without a choice (default routing).
+
 ## Image Generation Flow (Implemented)
 
 ```txt

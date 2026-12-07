@@ -13,6 +13,21 @@ import { Sparkles } from 'lucide-react';
 import { timeAgo } from '@/lib/utils/format-date';
 import { StatusBadge } from '@/components/shared/status';
 import { pinterestGenerationHasArticle } from '@/lib/social/social-content';
+import { getPublicImageModels } from '@/lib/ai/image-models/catalog';
+import { resolveImageModel } from '@/lib/ai/engine';
+
+/** TASK-105: models the default routing uses today (photo, then text) — shown on the "Default" option. */
+function defaultRoutedModels(): string[] {
+  const models: string[] = [];
+  for (const format of ['photo', 'ai-integrated'] as const) {
+    try {
+      models.push(resolveImageModel(format).model);
+    } catch {
+      // No text model configured: the default option names the photo model only.
+    }
+  }
+  return models;
+}
 
 export default async function GenerationResultsPage({
   params,
@@ -34,6 +49,8 @@ export default async function GenerationResultsPage({
   const isPartial = pins.length < generation.pins_requested;
   const wordpressUsageMap = await getPinsWordPressUsage(supabase, pins.map((p) => p.id));
   const pinsWordPressUsage = Object.fromEntries(wordpressUsageMap);
+  // Browser-safe metadata only: no key, no key name, no endpoint.
+  const { models: imageModels } = getPublicImageModels({ defaultModels: defaultRoutedModels() });
 
   return (
     <PageContainer>
@@ -79,6 +96,8 @@ export default async function GenerationResultsPage({
           activeImageModels={activeImageModels}
           boardNames={boardNames}
           hasSourceArticle={pinterestGenerationHasArticle(generation)}
+          imageModels={imageModels}
+          imageModelChoice={generation.image_model_choice ?? null}
         />
       ) : (
         <div className="rounded-xl border border-dashed border-border/60 py-20 text-center">

@@ -15,6 +15,8 @@ import { BulkRegenerateTextDialog } from '@/components/pinterest/bulk-regenerate
 import type { Pin, ImageStatus } from '@/types/database';
 import type { WordPressUsageArticle } from '@/lib/queries/wordpress-usage';
 import { paidImageCalls } from '@/lib/social/pin-display';
+import { imageCallCount, pinModelRequirement } from '@/lib/pinterest/image-model-requirements';
+import type { PublicImageModel } from '@/lib/ai/image-models/pricing';
 
 interface EditorialWorkspaceProps {
   pins: Pin[];
@@ -30,6 +32,10 @@ interface EditorialWorkspaceProps {
   boardNames: Record<string, string | null>;
   /** The generation was made from a WordPress article (TASK-064: Medium summary available). */
   hasSourceArticle: boolean;
+  /** TASK-105: public image model catalog, built on the server. */
+  imageModels: PublicImageModel[];
+  /** TASK-105: model of the last image request of this generation (a retry keeps it). */
+  imageModelChoice: string | null;
 }
 
 export function EditorialWorkspace(props: EditorialWorkspaceProps) {
@@ -53,6 +59,8 @@ function EditorialWorkspaceContent({
   activeImageModels,
   boardNames,
   hasSourceArticle,
+  imageModels,
+  imageModelChoice,
 }: EditorialWorkspaceProps) {
   const { selectedIds, selectedCount } = useSelection();
   const allIds = useMemo(() => pins.map(p => p.id), [pins]);
@@ -68,6 +76,9 @@ function EditorialWorkspaceContent({
   // v3.3.0: paid calls of what each button generates — Pins without an image, or the selection.
   const paidWithoutImages = useMemo(() => paidImageCalls(pins.filter((pin) => !pin.media_url)), [pins]);
   const paidSelected = useMemo(() => paidImageCalls(pins.filter((pin) => selectedIds.has(pin.id))), [pins, selectedIds]);
+  // TASK-105: reference images and model requirements of the same Pins.
+  const withoutImages = useMemo(() => pins.filter((pin) => !pin.media_url), [pins]);
+  const selectedPins = useMemo(() => pins.filter((pin) => selectedIds.has(pin.id)), [pins, selectedIds]);
 
   return (
     <>
@@ -81,6 +92,10 @@ function EditorialWorkspaceContent({
                 imageStatus={imageStatus}
                 pinsWithoutImages={pinsWithoutImages}
                 paidImages={paidWithoutImages}
+                referenceImages={imageCallCount(withoutImages).referenceImages}
+                requirements={withoutImages.map(pinModelRequirement)}
+                imageModels={imageModels}
+                lockedModelId={imageModelChoice}
               />
               <ScheduleDialog
                 generationId={generationId}
@@ -101,6 +116,10 @@ function EditorialWorkspaceContent({
               selectedPinIds={selectedIds}
               allPinsHaveImages={allSelectedHaveImages}
               paidImages={paidSelected}
+              referenceImages={imageCallCount(selectedPins).referenceImages}
+              requirements={selectedPins.map(pinModelRequirement)}
+              imageModels={imageModels}
+              lockedModelId={imageModelChoice}
             />
             <ScheduleDialog
               generationId={generationId}
@@ -131,6 +150,7 @@ function EditorialWorkspaceContent({
             pinsWordPressUsage={pinsWordPressUsage}
             activeImageModels={activeImageModels}
             boardNames={boardNames}
+            imageModels={imageModels}
           />
         </div>
       )}

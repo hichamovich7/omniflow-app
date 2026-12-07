@@ -2273,3 +2273,42 @@ test.describe('TASK-088 — Photo only and compatibility', () => {
     );
   });
 });
+
+// TASK-105 (follow-up 3): an AI-generated design follows the same size policy
+// as every model image — the case of the founder's first FLUX test (832×1248
+// refused after a paid call) is now stored at its own size, as announced.
+test.describe('TASK-105 — AI-generated design: requested, received and stored sizes', () => {
+  type Params = { image_generation_params: { dimensions?: unknown } };
+  for (const [label, width, height, stored] of [
+    ['832×1248 (FLUX 3 at 1K): kept at its own size — no longer refused, never enlarged', 832, 1248, { width: 832, height: 1248 }],
+    ['exactly 1000×1500: stored as is', 1000, 1500, { width: 1000, height: 1500 }],
+    ['2048×3072: reduced to 1000×1500', 2048, 3072, { width: 1000, height: 1500 }],
+  ] as const) {
+    test(label, async () => {
+      const run = await runImages(numberedPin(aiDesignMetadata()), {
+        serve: async () => imageResponse(await articlePhoto()),
+        generateImage: async () => flatAiImage(width, height),
+      });
+      expect(run.imageCalls).toBe(1);
+      expect(run.body.data).toEqual({ imageStatus: 'completed', imagesGenerated: 1, imagesFailed: 0 });
+      expect(run.uploads).toHaveLength(1);
+      expect(await sharp(run.uploads[0].body).metadata()).toMatchObject({ format: 'jpeg', ...stored });
+      expect(await spread(run.uploads[0].body)).toBeLessThan(3);
+      expect((opsOf(run, 'pin_images', 'insert')[0].payload as Params).image_generation_params.dimensions).toEqual({
+        target: { width: 1000, height: 1500 },
+        output: 'model-image',
+        received: [{ width, height }],
+        stored,
+        targetMet: stored.width === 1000,
+      });
+    });
+  }
+
+  test('a wrong ratio is refused after the one call and the paid call is logged — no second call', async () => {
+    const run = await runImages(numberedPin(aiDesignMetadata()), { serve: async () => imageResponse(await articlePhoto()), generateImage: async () => flatAiImage(1024, 1024) });
+    expect(run.imageCalls).toBe(1);
+    expect(run.uploads).toEqual([]);
+    expect(opsOf(run, 'pin_images', 'insert')).toEqual([]);
+    expect(run.logs.join('\n')).toContain('pin-1 failed: 1 paid image call succeeded (received 1024x1024; provider cost not stated); nothing stored, not retried automatically');
+  });
+});

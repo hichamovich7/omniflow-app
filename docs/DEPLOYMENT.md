@@ -86,6 +86,16 @@ SUPABASE_SERVICE_ROLE_KEY=
 OPENROUTER_API_KEY=
 ```
 
+### Image models (TASK-105)
+
+The image model catalog (`config/image-models.json`) names the key **variable**, never its value. All ten catalog models (2026-12-07.2) use `OPENROUTER_IMAGE_API_KEY` (already required for the current image models): no new variable.
+
+* **Local:** set `OPENROUTER_IMAGE_API_KEY=` in `.env.local` (never committed); restart `next dev`.
+* **Production:** Vercel → Project → Settings → Environment Variables → `OPENROUTER_IMAGE_API_KEY` (Production, and Preview if used), then redeploy. A model whose variable is empty shows as disabled ("No API key configured on the server for …") and the API refuses it with `image_model_unavailable` before any quota or call.
+* The OpenRouter key must have access (and credit) for each model's provider; an OpenRouter refusal fails that image (no retry, no other model).
+* **Migration 055 — applied by the founder (reported 2026-12-07)**; never replay it. It has no effect on the version currently deployed (see DATABASE.md).
+* **Safe order for TASK-105** (each step needs the founder's go): 1) 055 applied ✔ — optional read-only check with the DATABASE.md queries; 2) real validation **locally** (`npm run dev`, `.env.local`), one image with FLUX 3 Image, then stop for founder validation, then the other models one image each (TESTING.md); 3) commit + push; 4) Vercel deploy (no new variable: `OPENROUTER_IMAGE_API_KEY` already set); 5) after deploy, one image with "Default (current routing)" on a test generation, and check `pin_images.image_model_choice = 'default'`. If the deployed API ever answers `column … not found in the schema cache`, PostgREST has not reloaded its schema: Supabase → API settings → reload schema (no migration). Rolling the code back to `1ae213e` stays safe with 055 in place.
+
 ---
 
 ## Stripe

@@ -922,3 +922,31 @@ test.describe('Image route — composed Pins (generate and regenerate)', () => {
     expect(opsOf(run, 'pin_images', 'insert')[0].payload).toMatchObject({ is_active: true });
   });
 });
+
+// TASK-105 (follow-up 3): a composed Pin is an OmniFlow layout — always
+// 1000×1500 — whatever the size of the model photos, which are recorded apart.
+test.describe('TASK-105 — composed Pins: received photo sizes and the 1000×1500 layout', () => {
+  type Params = { image_generation_params: { dimensions?: { received: unknown[] } & Record<string, unknown> } };
+  const photoOf = (width: number, height: number) => sharp({ create: { width, height, channels: 3, background: '#6b8f71' } }).png().toBuffer();
+  for (const [label, width, height] of [
+    ['832×1248 model photos (FLUX 3 at 1K)', 832, 1248],
+    ['2048×3072 model photos', 2048, 3072],
+    ['square model photos (wrong ratio): cropped into their panels, the existing composer rule', 1024, 1024],
+  ] as const) {
+    test(`Step-by-step, ${label}: one 1000×1500 layout; every received size recorded`, async () => {
+      const run = await runImageRoute(composedPin(historicalV2()), { provider: 'r2', photo: await photoOf(width, height) });
+      expect(run.body.data).toEqual({ imageStatus: 'completed', imagesGenerated: 1, imagesFailed: 0 });
+      expect(run.imageCalls).toHaveLength(STEP_BY_STEP_IMAGE_CALLS);
+      expect(run.uploads).toHaveLength(1);
+      expect(await sharp(run.uploads[0].body).metadata()).toMatchObject({ format: 'jpeg', width: 1000, height: 1500 });
+      const [inserted] = opsOf(run, 'pin_images', 'insert');
+      expect((inserted.payload as Params).image_generation_params.dimensions).toEqual({
+        target: { width: 1000, height: 1500 },
+        output: 'omniflow-layout',
+        received: Array.from({ length: STEP_BY_STEP_IMAGE_CALLS }, () => ({ width, height })),
+        stored: { width: 1000, height: 1500 },
+        targetMet: true,
+      });
+    });
+  }
+});

@@ -14,16 +14,35 @@ import { IMAGE_CONFIG } from '@/lib/prompts/image-generator';
 import { promisePool } from '@/lib/utils/promise-pool';
 import { checkRateLimit, rateLimitErrorResponse } from '@/lib/rate-limit';
 import { generatePinImage, PinImageError } from '@/lib/pinterest/pin-image-generation';
+import {
+  ImageModelChoiceError,
+  imageModelChoiceId,
+  resolveImageModelChoice,
+  type ResolvedImageModelChoice,
+} from '@/lib/ai/image-models/catalog';
+import { DEFAULT_IMAGE_MODEL_ID, incompatibilityReason } from '@/lib/ai/image-models/pricing';
+import { pinModelRequirement } from '@/lib/pinterest/image-model-requirements';
 import type { ApiResponse } from '@/types/api';
 import type { Pin } from '@/types/database';
 
 // The per-Pin pipeline (classic, AI Integrated, legacy composite, composer,
 // AI-generated design) lives in lib/pinterest/pin-image-generation.ts (TASK-099).
 
-const requestSchema = z.object({
-  generationId: z.string().uuid(),
-  pinIds: z.array(z.string().uuid()).optional(),
-});
+// TASK-105: `imageModel` is a catalog id or "default" — never a key, an
+// endpoint or a price. Unknown fields are refused.
+const requestSchema = z
+  .object({
+    generationId: z.string().uuid(),
+    pinIds: z.array(z.string().uuid()).max(IMAGE_CONFIG.maxBatchSize).optional(),
+    imageModel: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,62}$/).optional(),
+  })
+  .strict();
+
+const IMAGE_STATUSES_NOT_PROCESSING = ['none', 'completed', 'partial', 'failed'];
+
+function errorResponse(status: number, message: string, code: string) {
+  return NextResponse.json<ApiResponse<null>>({ data: null, error: { message, code } }, { status });
+}
 
 export async function POST(request: Request) {
   const supabase = await createClient();
@@ -38,13 +57,8 @@ export async function POST(request: Request) {
     );
   }
 
-  const rateLimit = await checkRateLimit(user.id, user.email ?? '', 'pinterest/generate-images', 20, 3600, {
-    enforceTrialLimit: true,
-  });
-  if (!rateLimit.allowed) {
-    return rateLimitErrorResponse(rateLimit);
-  }
-
+  // TASK-105: model, ownership and compatibility are checked before the
+  // quota, so a refused request never consumes it (and never calls a provider).
   let body: unknown;
   try {
     body = await request.json();
@@ -64,11 +78,11 @@ export async function POST(request: Request) {
     );
   }
 
-  const { generationId, pinIds } = parsed.data;
+  const { generationId, pinIds, imageModel: requestedModel } = parsed.data;
 
   const { data: generation } = await supabase
     .from('generations')
-    .select('id, image_status, status, user_id, project_id')
+    .select('id, image_status, status, user_id, project_id, image_model_choice')
     .eq('id', generationId)
     .single();
 
@@ -105,6 +119,26 @@ export async function POST(request: Request) {
 
   const isSelectiveRegeneration = pinIds && pinIds.length > 0;
 
+  // TASK-105: a retry of the batch (no selection, after a partial or failed
+  // run) keeps the model of the first request. Another model is a new,
+  // explicit request: select the Pins to regenerate.
+  const isRetry = !isSelectiveRegeneration && (generation.image_status === 'partial' || generation.image_status === 'failed');
+  const frozenChoice = (generation as { image_model_choice?: string | null }).image_model_choice ?? DEFAULT_IMAGE_MODEL_ID;
+  if (isRetry && requestedModel !== undefined && requestedModel !== frozenChoice) {
+    return errorResponse(
+      409,
+      'A retry keeps the image model of the first request. Select the Pins to regenerate them with another model.',
+      'image_model_locked'
+    );
+  }
+  let modelChoice: ResolvedImageModelChoice;
+  try {
+    modelChoice = resolveImageModelChoice(isRetry ? frozenChoice : requestedModel);
+  } catch (error) {
+    if (error instanceof ImageModelChoiceError) return errorResponse(error.status, error.message, error.code);
+    throw error;
+  }
+
   let pinsQuery = supabase
     .from('pins')
     .select('*')
@@ -129,6 +163,30 @@ export async function POST(request: Request) {
     );
   }
 
+  if (modelChoice.kind === 'catalog') {
+    const incompatible = incompatibilityReason(
+      { id: modelChoice.entry.id, maxReferenceImages: modelChoice.entry.capabilities.maxReferenceImages },
+      pinsToProcess.map(pinModelRequirement)
+    );
+    const unsupportedFormat = pinsToProcess.find(
+      (pin) => !modelChoice.entry.capabilities.compatibleFormats.includes(pin.visual_format ?? 'photo')
+    );
+    if (incompatible || unsupportedFormat) {
+      return errorResponse(
+        400,
+        incompatible ?? `${modelChoice.entry.displayName} is not configured for ${unsupportedFormat?.visual_format} Pins`,
+        'image_model_incompatible'
+      );
+    }
+  }
+
+  const rateLimit = await checkRateLimit(user.id, user.email ?? '', 'pinterest/generate-images', 20, 3600, {
+    enforceTrialLimit: true,
+  });
+  if (!rateLimit.allowed) {
+    return rateLimitErrorResponse(rateLimit);
+  }
+
   // TASK-049: resolved before any paid image call — a misconfigured R2 fails
   // here, explicitly, never after generation and never by falling back.
   let mediaStorage: MediaStorage;
@@ -142,10 +200,22 @@ export async function POST(request: Request) {
     );
   }
 
-  await supabase
+  // TASK-105: claimed atomically — a second click (or tab) finds the batch
+  // already processing and stops before any paid call. The model choice is
+  // stored with the claim so a later retry keeps it.
+  const { data: claimed, error: claimError } = await supabase
     .from('generations')
-    .update({ image_status: 'processing' })
-    .eq('id', generationId);
+    .update({ image_status: 'processing', image_model_choice: imageModelChoiceId(modelChoice) })
+    .eq('id', generationId)
+    .in('image_status', IMAGE_STATUSES_NOT_PROCESSING)
+    .select('id');
+  if (claimError) {
+    console.error('[pinterest images] could not start the batch:', claimError.message);
+    return errorResponse(500, 'Image generation could not be started', 'server_error');
+  }
+  if (Array.isArray(claimed) && claimed.length === 0) {
+    return errorResponse(409, 'Image generation already in progress', 'conflict');
+  }
 
   // Image generation stays concurrent, but template decisions are released
   // in pin order so repetition penalties cannot depend on provider latency.
@@ -178,6 +248,7 @@ export async function POST(request: Request) {
           generationId,
           niche: project?.niche ?? null,
           allowedBannerTemplates,
+          imageModelChoice: modelChoice,
         },
         pin,
         { index, previousSelection, releaseSelection, selectionHistory, qualityHistory }

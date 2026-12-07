@@ -1980,3 +1980,85 @@ Manual, founder-run, in this order. Costs one WordPress article generation (feat
 Failure handling: WebP refused or not displayed by the WordPress host → switch the `wordpress-article` profile to its JPEG fallback (`lib/media/media-profiles.ts`, separate small fix) and redo steps 1-4. Duplicate post or media → stop, keep the flag on `supabase` in production, open a fix task with the publish logs (`[wordpress publish]` lines, no secrets). Rollback after step 9: flag back to `supabase` + redeploy (R2 URLs already stored keep working, nothing is migrated).
 
 Record the date, the article / post ids and each step's result in this table and in TASKS.md (TASK-061).
+
+---
+
+# TASK-105 — Image model choice (2026-12-07)
+
+Offline (no network, keys are placeholders, fetch / Supabase / rate limit / storage simulated):
+
+```bash
+npx playwright test tests/renderer/image-model-choice.spec.ts --project=renderer --reporter=list
+```
+
+46 tests: shipped catalog valid; 16 invalid catalogs refused (duplicate id, reserved `default`, unknown provider, forbidden key variable, URL or key field, no 2:3, resolution / quality not allowed, undated price, non-https source, negative price, bad model id, schema version, `to_confirm` price without its note or with a figure); **Seedream "Variable / to be confirmed"**: estimate kind `to_confirm`, no `$` figure in any label, recorded estimate NULL with `estimateKind: "to_confirm"`; **real cost**: absent / null / string / negative / NaN `usage.cost` → NULL (never 0, never the estimate), stated 0 → 0, a Pin with several calls → NULL unless every call stated one, a failed call → no estimate and no cost; a flux image without `usage.cost` keeps estimate 0.048 and cost NULL; unknown / disabled / key missing / broken catalog → coded refusal while `default` keeps working; public metadata without key, key name or endpoint; estimates (per image × calls + references, token → variable, unknown, 0 calls) and labels never "free" or fixed for variable prices; Pin requirements (AI-generated design needs a reference); wrapper: catalog model → OpenRouter body `{ model, prompt, aspect_ratio: "2:3", resolution: "1K" }` with `usage.cost` traced, default payloads byte-identical to before, explicit flare keeps `size`, reference checked live before the paid call, incompatible model / reference refused with **zero** requests, provider 502 → one POST, no reroute, no key in logs; route: batch recorded per image (model, provider, choice, params, estimate 0.048, real cost 0.048), default recorded with variable estimate and null cost, unknown model / missing key / client price, URL or key → 400 **before the rate limit and with zero provider requests**, retry keeps the first model (another → 409 `image_model_locked`), selection may change model while earlier images keep their record, pre-055 generation retries with default, **double click: two concurrent server requests that both read the generation as `none` before either claims it → two claim attempts, one 200 + one 409 `conflict`, a single paid call** (the atomic conditional UPDATE decides, not the button; removing its condition makes the test fail), same for a single-Pin regeneration sent twice with two different models (one call, the recorded model is the one called), token model → null estimate, provider failure stores nothing; UI (source level): selector before the button, selector change and Cancel call nothing, one request per click, single-Pin regenerate goes through the dialog, client components never import the server catalog.
+
+Catalog 2026-12-07.1 (+4 tests, 50 in total): 10 models without duplicate provider id; prices and reference limits of FLUX 3.1 (high_1k $0.015), Recraft V2 ($0.022, 0 reference), MAI-Image-2.7 Flash (token: variable), Qwen Image 2.1 Turbo ($0.0184) / Pro ($0.046); each added model reaches OpenRouter with its own id and only its published parameters (FLUX 3.1 `resolution 1K` + `quality high`; Recraft and MAI `aspect_ratio` only; Qwen `resolution 1K`); Recraft with a reference → refused with zero requests and disabled with the reason for AI-design Pins; a batch with Qwen Image 2.1 Pro → that model called and recorded (estimate 0.046, real cost NULL when not stated); selector layout markers (source level).
+
+Visual check of the selector (2026-12-07, real local UI, founder signed in by hand in a Playwright-driven Chromium, generation `65df3026-…`, one Pin selected — local state only, no generation clicked): 1440 px field 288 px, menu 416 px wide starting at the field, inside the viewport; 768 px same; 375 px field 311 px (full row, the actions wrap below), menu 365 px (x 5 → 370), inside the viewport; page and menu horizontal overflow 0 at every width; 11 options, none clipped, no label overlapping the check; long provider · price labels wrap on two lines. Keyboard: Enter opened the menu and Escape closed it; the screenshots show "Default (current routing)" still selected afterwards (the script's own text comparison of the trigger reported a mismatch, so this point rests on the screenshots).
+
+Output size policy (follow-up 3, +12 tests, **62** in this file; +4 in `pinterest-listicle.spec.ts`, +3 in `pinterest-composer.spec.ts`; all offline, image sizes simulated): target / requested sizes equal the `pinterest-pin` profile and `IMAGE_CONFIG.size`; `storedPinSize()` matches the **real optimizer** for 832×1248 (kept), 1000×1500 (kept), 1024×1536 and 2048×3072 (→ 1000×1500), 1004×1496 (→ 1000×1496), 996×1504 (→ 996×1500); 1024×1024, 1536×1024, 900×1500 refused; an enlarged or wrongly reduced file is caught after processing; Pin kinds (classic, AI Integrated, AI-generated design, numbered Pin on its article photo, Hero, Step-by-step); announcement per model and mode (FLUX 3 → "Expected 832×1248 … never enlarged" in every model-image mode; tiers without observation → "not guaranteed"; GPT entries and Default → 1000×1500 except AI Integrated calls; layouts → 1000×1500; article photo → nothing); mixed-batch confirmation lines; FLUX estimate unchanged ($0.048). Route, FLUX 3 on a photo Pin: provider returns 832×1248 / 1000×1500 / 2048×3072 → stored 832×1248 / 1000×1500 / 1000×1500, `dimensions` = `{ target, output: "model-image", received, stored, targetMet }`, request `aspect_ratio 2:3 + resolution 1K` without `size`, **announced size = stored size**; 1024×1024 → one paid call, nothing stored, log "1 paid image call succeeded (received 1024x1024; provider cost $0.0480); nothing stored, not retried automatically"; Default → 1024×1536 received, 1000×1500 stored. AI-generated design: 832×1248 now **stored** (was refused), 1000×1500 and 2048×3072 → 1000×1500, wrong ratio logged after one call. Step-by-step layout with 832×1248, 2048×3072 or square photos → always one 1000×1500 file, every received size recorded (`output: "omniflow-layout"`).
+
+Full non-regression: `npx playwright test --project=renderer` (Pinterest, Facebook image variants, WordPress, quotas, optimization). Before TASK-105: 1887 passed; with TASK-105 (2026-12-07 follow-up): **1933 passed**; after follow-up 3, run alone (no ESLint or browser in parallel): **1956 passed, 0 failed** in 2.1 min. Under parallel load the timing test `pinterest-local-contrast.spec.ts` "records the local-analysis rendering overhead" can exceed its 4× ratio (4.25× seen with a browser check running; 3.10× in the clean run) — unrelated to TASK-105.
+
+ESLint scope: `npx eslint . --ignore-pattern ".claude/**"` — clean (all project code, tracked and new TASK-105 files). A bare `npx eslint .` also lints the founder's untracked `.claude/hooks/graphify-reminder.js` and reports 2 `no-require-imports` errors there: out of scope, not modified.
+
+## TASK-105 real validation (founder approval required — paid calls)
+
+Status (2026-12-07): **FLUX 3 Image: two paid calls made on purpose by the founder** (local server, production Supabase + R2, AI-generated design Pin `e0554e80-…`): image obtained and OpenRouter activity confirmed by the founder, **0.048 USD each, 0.096 USD total**; the dev server log shows call 1 (AI-design Pin `e0554e80-…`) refused at **832×1248** and call 2 (Pin `1d042662-…`) **stored at 832×1248** instead of 1000×1500 — both billed; the size handling is now one policy (TASKS.md TASK-105 follow-up 3: smaller 2:3 images stored at their own size and announced before the call); database metadata **verified by the founder** with the read-only SQL below (2026-12-07): Pin `1d042662-6e74-4531-82da-fd25fd001f2f` version 2 active and Pin media, `black-forest-labs/flux-3-image` / `openrouter` / choice `flux-3-image`, 1 call, estimate 0.0480 USD, real cost 0.048000 USD, previous version kept inactive; Pin `e0554e80-7562-4e27-ab27-0e88325730e9` only its initial version (nothing created by the refused call); `dimensions` NULL as expected (calls before the correction). **Not validated in real yet:** the `dimensions` record and sizes after the correction, and every other model. Migration 055 is applied (founder); never replay it.
+
+Preconditions: `OPENROUTER_IMAGE_API_KEY` set; a **test** generation with at least one **Classic or Photo only** Pin (one paid call per Pin — avoid Step-by-step Pins: 1 + panels calls, and AI-generated design Pins unless the step is about references).
+
+**Three different things — do not mix them up:**
+
+* **Catalog entry chosen** — what the selector sends, recorded in `pin_images.image_model_choice` (`flux-3-image`, `gpt-image-2.6-flare`, …).
+* **Model really called** — recorded in `pin_images.image_model` (provider model id) and `image_generation_params.calls[].model`, to compare with the OpenRouter activity page.
+* **"Default (current routing)"** — no catalog entry: `image_model_choice = 'default'`; the server routing of Rule #11 picks flare (no text: `size 1024x1536`) or sunburst (text / AI design: `aspect_ratio 2:3, quality high`) with the payloads of before TASK-105. **Testing Default does not validate an explicit Flare or Sunburst choice** (catalog path, catalog parameters, `catalogVersion` recorded), and testing explicit Flare does not validate Default: each needs its own image.
+
+**Step 1 — one image only, then stop.** One image with **one extra model: FLUX 3 Image** (fixed catalog price, so estimate vs real cost is a clean comparison). Single Pin "Regenerate image" → choose FLUX 3 Image → check the summary (model, 1 image, 2:3, 1 quota unit, `~$0.048 (estimate)`) → Cancel once (no request in the Network tab, nothing on OpenRouter) → reopen → Continue (double click: one request). Expected: `image_model_choice = 'flux-3-image'`, `image_model = 'black-forest-labs/flux-3-image'`, `image_provider = 'openrouter'`, params `aspectRatio 2:3, resolution 1K`, `image_cost_estimate_usd = 0.048`, `image_cost_usd` = OpenRouter `usage.cost` or NULL (never 0 by default). Stored image 1000×1500 JPEG, previous version kept. **Wait for the founder's validation before step 2.**
+
+**Step 2 — after the founder's go, one image per remaining entry:**
+
+| # | Selector (catalog entry) | Model really called (`image_model`) | Expected record |
+| --- | --- | --- | --- |
+| 2 | Nano Banana 2.1 | `google/gemini-nano-banana-2.1` | estimate NULL, `estimateKind: "variable"`; real cost from `usage.cost` |
+| 3 | Seedream 5.5 | `bytedance-seed/seedream-5-5` | estimate NULL, `estimateKind: "to_confirm"`; note the real cost here (0.02 or 0.035 hints at the tier, but the catalog switches to `per_image` only from an official source) |
+| 4 | GPT Image 2.6 Flare (explicit) | `openai/gpt-image-2.6-flare` | `image_model_choice = 'gpt-image-2.6-flare'`, `catalogVersion` present, `size 1024x1536` on a photo Pin; estimate NULL (`variable`) |
+| 5 | GPT Image 2.6 Sunburst (explicit) | `openai/gpt-image-2.6-sunburst` | `image_model_choice = 'gpt-image-2.6-sunburst'`; on a photo Pin the catalog request is `size`; quality `high` only for text / AI design formats |
+| 6 | FLUX 3.1 Image | `black-forest-labs/flux-3-1-image` | estimate 0.015 (`high_1k`), params `2:3, 1K, quality high` |
+| 7 | Recraft V2 (photo Pin only — no reference) | `recraft/recraft-v2` | estimate 0.022; disabled for an AI-generated design Pin |
+| 8 | MAI-Image-2.7 Flash | `microsoft/mai-image-2.7-flash` | estimate NULL (`variable`) |
+| 9 | Qwen Image 2.1 Turbo | `qwen/qwen-image-2.1-turbo` | estimate 0.0184 |
+| 10 | Qwen Image 2.1 Pro | `qwen/qwen-image-2.1-pro` | estimate 0.046 |
+| 11 | Default (current routing) | `openai/gpt-image-2.6-flare` on a photo Pin (sunburst on a text Pin) | `image_model_choice = 'default'`, no `catalogVersion`, payload identical to before TASK-105 |
+
+Founder FLUX 3 test (generation `65df3026-63c8-4308-bc5f-8efb21f680fb`, Pins `1d042662-…` stored and `e0554e80-…` refused) — read-only check of the metadata already stored, in the Supabase SQL editor (no write, no grant or policy change; the transaction is read-only and rolled back):
+
+```sql
+begin transaction read only;
+
+select id, image_status, image_model_choice
+from generations
+where id = '65df3026-63c8-4308-bc5f-8efb21f680fb';
+
+select pi.pin_id, pi.version, pi.is_active, pi.created_at,
+       pi.image_model, pi.image_provider, pi.image_model_choice,
+       pi.image_cost_estimate_usd, pi.image_cost_usd,
+       pi.image_generation_params ->> 'catalogVersion' as catalog_version,
+       pi.image_generation_params ->> 'estimateKind'   as estimate_kind,
+       pi.image_generation_params ->> 'imageCalls'     as image_calls,
+       pi.image_generation_params -> 'calls'           as calls,
+       pi.image_generation_params -> 'dimensions'      as dimensions,
+       pi.url = p.media_url                             as is_pin_media
+from pin_images pi
+join pins p on p.id = pi.pin_id
+where p.generation_id = '65df3026-63c8-4308-bc5f-8efb21f680fb'
+  and (p.id::text like '1d042662-%' or p.id::text like 'e0554e80-%')
+order by pi.pin_id, pi.version;
+
+rollback;
+```
+
+Expected: `generations.image_model_choice = flux-3-image`; for `1d042662-…`, the newest version active, `image_model = black-forest-labs/flux-3-image`, `image_provider = openrouter`, `image_model_choice = flux-3-image`, `image_cost_estimate_usd = 0.0480`, `image_cost_usd = 0.048` (or NULL if OpenRouter stated no cost — never the estimate), `catalog_version` = the catalog live at the call (`2026-12-07` or `2026-12-07.1`, before `.2`), `calls[0].params` = 2:3 + `1K` (no pixel size); `dimensions` **NULL** (written only since follow-up 3, after this call — the 832×1248 size is known from the server log only); for `e0554e80-…`, **no version** created by the refused call (the previous image stays active).
+
+Each time also check: Cancel → no request and no OpenRouter activity; double click on Continue → one request; the size line of the confirmation, then the stored size = `image_generation_params.dimensions.stored` (1000×1500 only when announced; never enlarged) and `received` = the provider's real size — if a model's real size differs from what was announced, record it as `observedOutput` in the catalog; image without metadata; the previous version is kept in "versions". SQL check (read-only): `select image_model, image_provider, image_model_choice, image_generation_params, image_cost_estimate_usd, image_cost_usd from pin_images order by created_at desc limit 6;`. Record date, Pin ids and real costs in TASKS.md (TASK-105). If a real cost differs from the catalog estimate, update `pricing` + `verifiedAt` from the official endpoint record (never from the observed cost alone).

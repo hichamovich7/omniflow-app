@@ -1971,3 +1971,35 @@ TASK-068 decision 6 allowed one Facebook Page per project (UNIQUE (project, plat
 * Draft categories come from the OmniFlow article and the saved Content Stream; an existing WordPress post without a Content Stream gets no suggestion (choice required when the project has several Pages).
 * `listPublicationsForGenerations()` shows the row holding a Page (else the most recently updated), since a draft may now have a cancelled row on one Page and a publication on another.
 * Follow-up 2026-11-19 (founder): the one-Page-per-draft scope is confirmed for TASK-102; the refusal is explained in the UI with a link to "Create new post with this image". TASK-104 (several Pages in one action) must reuse the same saved content — no text regeneration, no AI quota — with an independent publication, status and retries per Page. The cron's `service_role` rights on `social_publications` are versioned by migration 054 (SELECT, UPDATE only).
+
+---
+
+## 2026-12-07 — Image model choice per Pinterest request, versioned catalog (TASK-105)
+
+### Context
+
+Image models were chosen only by server variables (Rule #11: IMAGE role + `AI_IMAGE_MODEL_TEXT`). The founder wants to choose the image model per Pinterest image request, with an estimated cost, without touching text models.
+
+### Decision
+
+1. A versioned catalog `config/image-models.json`, validated server-side (Zod, strict). It names each key **variable** (per-provider allowlist), never a value, and holds no URL: endpoints belong to the adapters in `lib/ai`. Rule #10 is unchanged — every call still goes through `generateImage()`.
+2. `"default"` = the pre-existing role routing, unchanged and pre-selected. An explicit catalog model is used for every image call of the request (no per-format mix); a Pin whose needs the model cannot meet is refused before any call.
+3. The server resolves the id before the quota and freezes the resolved entry for the request; the browser only sends an id. No fallback to another model or provider, no automatic retry.
+4. Retry of a partial batch keeps the stored choice (`generations.image_model_choice`); another model needs an explicit selection.
+5. Prices: per image when the provider bills per image, otherwise "variable" (token) or "unknown" — never shown as fixed or free. The real cost is recorded only when the provider states it (OpenRouter `usage.cost`).
+6. Catalog v1 (2026-12-07, founder): flare, sunburst, Nano Banana 2.1, FLUX 3 Image, Seedream 5.5 — all OpenRouter, 1K for the new ones. Catalog 2026-12-07.1 (founder, same day): + FLUX 3.1 Image (1K, quality high), Recraft V2 (no reference), MAI-Image-2.7 Flash (token-billed), Qwen Image 2.1 Turbo and Pro (1K) — all OpenRouter, existing adapter, no new provider.
+
+### Consequences
+
+* Migration 055 (per-image traceability) must be applied before deploying — applied by the founder on 2026-12-07, before the code; additive, no effect on the deployed version.
+* Seedream 5.5 (founder, 2026-12-07): two published tiers ($0.02 / $0.035 high_resolution), none confirmed for a 1K request → pricing `to_confirm`, shown "Variable / to be confirmed", no figure recorded until an official source settles it.
+* Adding a model of a supported provider = catalog entry + test run; a new provider = adapter + founder decision.
+* Facebook / WordPress / Social Content Studio Pinterest cards keep the default routing in v1.
+
+### Follow-up 3 (2026-12-07) — one output size policy for every Pinterest mode
+
+Context: the founder's two FLUX 3 calls (both billed) returned 832×1248 at "1K"; the AI-generated design refused it after the call (its own exact 1000×1500 check) while the photo path stored it, and the confirmation promised "stored 1000×1500" for both.
+
+Decision (founder brief): one shared policy (`lib/pinterest/pin-image-size.ts`) used by the confirmation and the server. A model image is stored at min(received, 1000×1500) per side — never enlarged, no crop beyond the existing 1 % tolerance, not 2:3 refused; the AI-generated design follows it too (its exact check is removed). Composed Pins remain OmniFlow layouts at 1000×1500 (their photos fitted into panels — existing composer rule, now stated in the confirmation). "1K" is a tier, not a pixel size: 1000×1500 is announced only when the request sends 1024×1536 or real calls showed a large enough size; otherwise the observed size (catalog `observedOutput`) or "not guaranteed". No higher tier is configured: OpenRouter documents tier prices, not pixel sizes. Media profiles and other platforms unchanged.
+
+Consequences: no model is blocked for size; a FLUX 3 Pin is announced with "Size observed in tests: 832×1248" (never as a guaranteed size, and a requested 1024×1536 is presented as requested, not guaranteed) and stored at the size actually received when smaller; the estimates do not change; requested / received / stored sizes are recorded in `image_generation_params.dimensions`. Nothing is regenerated automatically after a successful paid call; keeping the provider result to resume without a second charge was examined and left for a separate task (holding storage, expiry, owner-checked resume) — backlog TASK-106, not implemented.
